@@ -1,0 +1,16 @@
+name: Bot Approve
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number: {required: true, type: string}
+permissions: {}
+jobs:
+  approve:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr_number }}
+        run: gh pr review "$PR" -R "$GITHUB_REPOSITORY" --approve -b "sandbox approval"

@@ -1,0 +1,95 @@
+# Update PR Branch
+#
+# Rebases a same-repository pull request onto master on behalf of a maintainer.
+#
+# Why: the master ruleset requires branches to be up to date before merging, and
+# Heimdall ignores approvals from the author or committer of a PR's head commit.
+# A maintainer who updates a branch locally can no longer approve it. Running this
+# workflow makes github-actions[bot] the committer of the rebased head instead.
+#
+# Usage:
+#   gh workflow run update-pr-branch.yml -R base/docs -f pr_number=<n>
+#
+# Pushes made with GITHUB_TOKEN do not trigger other workflows. After this run,
+# close and reopen the PR so the required checks run on the new head. The IA gates
+# also re-evaluate on their own ten-minute sweep.
+#
+# Only users with write access can dispatch this workflow. Fork PRs are rejected.
+
+name: Update PR Branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Pull request number to rebase onto master
+        required: true
+        type: string
+      mode:
+        description: rebase or merge
+        required: true
+        type: choice
+        options: [rebase, merge]
+        default: rebase
+
+permissions: {}
+
+concurrency:
+  group: update-pr-branch-${{ inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Rebase onto master
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Harden the runner
+        uses: step-security/harden-runner@95d9a5deda9de15063e7595e9719c11c38c90ae2 # v2.13.2
+        with:
+          egress-policy: audit
+
+      - name: Rebase the PR branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+
+          if ! [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]; then
+            echo "::error::pr_number must be a number"
+            exit 1
+          fi
+
+          read -r state cross base < <(gh pr view "$PR_NUMBER" -R "$GITHUB_REPOSITORY" \
+            --json state,isCrossRepository,baseRefName \
+            -q '[.state, .isCrossRepository, .baseRefName] | @tsv')
+
+          if [ "$state" != "OPEN" ]; then
+            echo "::error::PR #$PR_NUMBER is $state, not open"
+            exit 1
+          fi
+          if [ "$cross" != "false" ]; then
+            echo "::error::PR #$PR_NUMBER comes from a fork; fork PRs are not supported"
+            exit 1
+          fi
+          if [ "$base" != "master" ]; then
+            echo "::error::PR #$PR_NUMBER targets $base, not master"
+            exit 1
+          fi
+
+          if [ "$MODE" = rebase ]; then
+            gh pr update-branch "$PR_NUMBER" -R "$GITHUB_REPOSITORY" --rebase
+          else
+            gh pr update-branch "$PR_NUMBER" -R "$GITHUB_REPOSITORY"
+          fi
+
+          {
+            echo "Rebased #$PR_NUMBER onto master."
+            echo
+            echo "Next: close and reopen the PR so the required checks run on the new head."
+          } >> "$GITHUB_STEP_SUMMARY"

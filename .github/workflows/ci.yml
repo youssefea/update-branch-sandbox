@@ -1,0 +1,11 @@
+name: Sandbox CI
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+permissions: {}
+jobs:
+  check:
+    name: Sandbox Check
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "head=${{ github.event.pull_request.head.sha }} event=${{ github.event.action }} actor=${{ github.actor }}"
